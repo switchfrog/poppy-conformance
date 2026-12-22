@@ -1,0 +1,28 @@
+name: Poppy discovery conformance
+description: Test the two well-known endpoints on a running server using Node 22.18+ and npm.
+inputs:
+  url:
+    description: Origin to connect to
+    required: true
+  host:
+    description: Allowed Host header (defaults to the URL authority)
+  oauth:
+    description: none, configured or disabled (inferred from issuer by default)
+  issuer:
+    description: Expected HTTPS issuer when OAuth is configured
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ORIGIN: ${{ inputs.url }}
+        ALLOWED_HOST: ${{ inputs.host }}
+        OAUTH_MODE: ${{ inputs.oauth }}
+        ISSUER: ${{ inputs.issuer }}
+      run: |
+        args=(--url "$ORIGIN")
+        if [[ -n "$OAUTH_MODE" ]]; then args+=(--oauth "$OAUTH_MODE"); fi
+        if [[ -n "$ALLOWED_HOST" ]]; then args+=(--host "$ALLOWED_HOST"); fi
+        if [[ -n "$ISSUER" ]]; then args+=(--issuer "$ISSUER"); fi
+        version=$(node "$GITHUB_ACTION_PATH/scripts/version.ts")
+        npx --yes "poppy-conformance@$version" "${args[@]}"

@@ -1,0 +1,57 @@
+{
+  "name": "poppy-conformance",
+  "version": "0.1.0",
+  "description": "Test Personal Agent Protocol discovery and OAuth metadata against any HTTP server",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/switchfrog/poppy-conformance.git"
+  },
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "poppy-conformance": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./vectors/config-vectors.json": "./vectors/config-vectors.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "vectors"
+  ],
+  "scripts": {
+    "build": "node scripts/clean.ts && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "test": "npm run build && vitest run --no-fsModuleCache",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "author": "Switchfrog",
+  "homepage": "https://github.com/switchfrog/poppy-conformance#readme",
+  "bugs": "https://github.com/switchfrog/poppy-conformance/issues",
+  "keywords": [
+    "poppy",
+    "personal-agent-protocol",
+    "conformance",
+    "oauth"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}
