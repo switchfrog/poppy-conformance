@@ -1,14 +1,40 @@
 # poppy-conformance
 
+HTTP conformance runner for [Personal Agent Protocol (Poppy 1.0)](https://personalagentprotocol.org/docs/1.0/spec.md) discovery and [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) OAuth protected-resource metadata.
+
+Point it at a running server in any language and it exercises `/.well-known/poppy.json` and `/.well-known/oauth-protected-resource`. Beyond checking the JSON schemas, it probes the edge cases deployments usually miss: preview domains leaking production metadata, SPA routers returning `200 text/html` where agents expect a JSON `404`, untrusted `X-Forwarded-Host` headers overriding `Host`, and broken `HEAD` responses.
+
+## Quick start
+
+Requires Node.js 22.18+. Start your server, then pass its listening origin to `--url` and the public hostname it allows to `--host`:
+
 ```sh
 npx poppy-conformance --url http://127.0.0.1:3000 --host example.com
 ```
 
-Start your server first. Replace the URL with its listening origin and `example.com` with the public authority it allows. Node 22.18+ runs the tests; the server can use any language. Before npm publication, run `npm install && npm run build` from this repository and use `node dist/cli.js` instead of `npx poppy-conformance`.
+Add `--issuer https://auth.example.com` if your server advertises OAuth.
 
-## What passes
+A passing run prints:
 
-This is a strict publisher profile for [Poppy 1.0 §3](https://personalagentprotocol.org/docs/1.0/spec.md) and [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728). A minimal `GET /.well-known/poppy.json` returns 200 with `Content-Type: application/json; charset=utf-8`:
+```text
+96/96 checks passed
+```
+
+Failures print the exact probe and mismatch before exiting with status `1`:
+
+```text
+FAIL GET /.well-known/oauth-protected-resource Host="example.com": Expected 404, got 200
+FAIL HEAD /.well-known/poppy.json Host="example.com": HEAD status, content-type or cache policy differs from GET
+94/96 checks passed
+```
+
+Run this against local or staging servers you control. Several probes intentionally send malformed `Host` headers and spoofed `X-Forwarded-Host` / `Forwarded` headers to test host isolation, which will trip most production WAFs.
+
+## What the runner expects
+
+### Allowed hosts (`200`)
+
+For `--host` and any `--allow-host` values, `GET /.well-known/poppy.json` must return `200` with `Content-Type: application/json; charset=utf-8` (including `charset=utf-8`) and a valid Poppy 1.0 JSON object:
 
 ```json
 {
@@ -18,36 +44,57 @@ This is a strict publisher profile for [Poppy 1.0 §3](https://personalagentprot
 }
 ```
 
-- `web: {}` offers guest browsing. The lowercase domain must match the allowed host, including a non-default port. HEAD must match GET's status, media type and cache policy without a body.
-- Without an issuer, `/.well-known/oauth-protected-resource` must return JSON 404, **not a 200 HTML shell**. With `--issuer https://auth.example.com` expect 200 JSON, `resource` exactly `https://example.com` (no trailing slash), and the issuer in `authorization_servers`. Multiple servers require `auth.issuer` to select one.
-- `--oauth none` and `--oauth configured` are inferred from whether you supply an issuer. To require `auth.disabled: true`, use `--oauth disabled --issuer https://auth.example.com`. Disabled sign-in **retains** issuer discovery. If your app owns the metadata route (`manageOAuthRoute: false`), test its actual response or explicitly use `--skip-oauth-route` for a discovery-only run.
-- The URL sets the connection and TLS name. `--host` defaults to its authority. Repeat `--allow-host www.example.com` for additional public authorities; each is verified separately. Test a custom port with `--host shop.example.com:8443`. The runner checks exact, uppercase and default-port forms, preview and sibling hosts, forwarding headers, unlisted ports and malformed authorities.
-- Valid unlisted hosts require JSON 404 and `Cache-Control: no-store`, without competing CDN cache policies. Only ambiguous Host probes (empty, comma, path, empty or nonnumeric port, double port) also accept HTTP 400 from the transport layer. A black-box test cannot identify which layer produced the 400. HTML success and 5xx always fail.
+`organization.domain` must match the lowercase allowed hostname with default `:443` stripped, so `Host: EXAMPLE.COM:443` still produces `"domain": "example.com"`. Non-default ports are preserved: `--host shop.example.com:8443` requires `"domain": "shop.example.com:8443"`.
 
-Use an isolated server you control. A typical single-host run makes 96 HTTP/1.1 requests. Proxies and rate limits can change results. Responses are limited to 1 MiB; `--timeout-ms` defaults to 5000 per request. The first connection failure or a timeout ends the run. HTTP is for testing; publish over HTTPS. Point `NODE_EXTRA_CA_CERTS` at your local CA if needed.
+`200` responses may use your preferred `Cache-Control` policy, as long as `HEAD` returns the identical status, `Content-Type`, and cache directives as `GET` with an empty body. Because the runner sends requests without `Accept-Encoding`, responses must come back uncompressed.
 
-## CI and TypeScript
+### OAuth resource metadata (`/.well-known/oauth-protected-resource`)
 
-`--json` emits `{ ok, checks: [{ name, ok, status?, error?, summary? }] }` or `{ ok: false, error }` for invalid usage. Exit codes: 0 pass, 1 failed checks, 2 invalid invocation. `--version` prints the installed version.
+- **No OAuth** (`--oauth none`, default when `--issuer` is omitted): return `404` with `Content-Type: application/json` (`charset=utf-8` optional), `Cache-Control: no-store`, and a JSON object body such as `{}` or `{"statusCode": 404}` (it must not leak discovery fields like `organization` or `authorization_servers`). Returning an HTML catch-all page fails.
+- **OAuth enabled** (`--oauth configured --issuer https://auth.example.com`): return `200` with `Content-Type: application/json; charset=utf-8`, `resource` set to `"https://<host>"` with no trailing slash, and the issuer in `authorization_servers`. When `authorization_servers` lists more than one URL, `poppy.json` must set `auth.issuer` to select one.
+- **Sign-in disabled** (`--oauth disabled --issuer https://auth.example.com`): for origins that serve RFC 9728 metadata for other clients or issuer identity without offering Poppy agent sign-in. `/.well-known/oauth-protected-resource` stays `200` as above, and `poppy.json` sets `auth.disabled: true`.
 
-```ts
-import { runPoppyConformance } from "poppy-conformance";
+Pass `--skip-oauth-route` if a separate service owns `/.well-known/oauth-protected-resource` and you only want to test `poppy.json`.
 
-const report = await runPoppyConformance({
-  url: "http://127.0.0.1:3000",
-  host: "example.com",
-  issuer: "https://auth.example.com",
-});
-if (!report.ok) throw new Error(JSON.stringify(report.checks.filter(c => !c.ok)));
+### Host isolation and forwarding headers (`404` / `400`)
+
+Requests carrying an unlisted `Host` header such as `www.`, `staging.`, `*.vercel.app`, `*.pages.dev`, `localhost`, or an unlisted port must return a JSON `404` with `Cache-Control: no-store`. If your stack emits vendor CDN cache headers like `CDN-Cache-Control`, `Surrogate-Control`, or `Vercel-CDN-Cache-Control`, they must also include `no-store` on `404` responses.
+
+Forwarding headers (`X-Forwarded-Host` and `Forwarded`) must not override `Host`. Sending `Host: unlisted.example` with `X-Forwarded-Host: example.com` must return `404`, and sending `Host: example.com` with `X-Forwarded-Host: unlisted.example` must return `200` for `example.com`.
+
+For syntactically invalid `Host` headers (empty, comma-separated, containing a slash, or a bad port), either a JSON `404` from your app or an early `400` from the HTTP server in front of it passes. `200 text/html` and `5xx` responses always fail.
+
+## CLI reference
+
+```text
+poppy-conformance --url <http(s)://origin> [options]
 ```
 
-The API rejects invalid options. Other options include `allowHosts`, `oauth`, `skipOAuthRoute`, `timeoutMs`, `runOfficialValidator` and `validatorPath`.
+| Flag | Description |
+| --- | --- |
+| `--url <origin>` | Required. Bare `http://` or `https://` origin to connect to (sets TCP target and TLS SNI). |
+| `--host <authority>` | Primary allowed `Host` header, e.g. `example.com` or `shop.example.com:8443`. Defaults to `--url`'s authority. |
+| `--allow-host <authority>` | Repeatable. Additional hosts the server allows; each gets its own full probe pass. |
+| `--issuer <url>` | Expected `https://` OAuth issuer URL without query or fragment. |
+| `--oauth <mode>` | `none`, `configured`, or `disabled`. Inferred from `--issuer` when omitted. |
+| `--skip-oauth-route` | Only test `/.well-known/poppy.json`. |
+| `--timeout-ms <ms>` | Per-request timeout in milliseconds (default `5000`). |
+| `--json` | Print a JSON report to stdout (see schema below). |
+| `--run-official-validator` | Also run a local checkout of the upstream Poppy validator (requires `POPPY_VALIDATOR`). |
+| `-v`, `--version` | Print version and exit. |
+| `-h`, `--help` | Print usage and exit. |
 
-After release, use this GitHub Actions job. Replace the install and start commands with your server's own and adjust its port and host.
+Exit codes: `0` all checks passed, `1` failed checks (including connection errors or timeouts), `2` invalid CLI flags. Set Node's `NODE_EXTRA_CA_CERTS` environment variable when testing local HTTPS with a custom CA.
+
+With `--json`, stdout receives `{ ok: boolean, checks: Array<{ name, ok, status?, error?, summary? }> }`, or `{ ok: false, error: string }` on exit code `2`.
+
+## GitHub Actions
+
+The composite action accepts `url` (required), `host`, `oauth`, and `issuer`. It runs via `npx`, so make sure Node 22.18+ is set up on the runner even when testing a Python, Ruby, or PHP server:
 
 ```yaml
 jobs:
-  discovery:
+  poppy-discovery:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -56,7 +103,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - name: Start server and wait for discovery
+      - name: Start server
         run: |
           npm start &
           curl --retry 15 --retry-connrefused --retry-delay 1 --fail --silent --show-error \
@@ -67,33 +114,85 @@ jobs:
           host: example.com
 ```
 
-The [composite action](action.yml) reads the package version from its checkout and accepts `oauth` and `issuer`. For machine-readable artifacts run the CLI with `--json > poppy-report.json`.
+For `--allow-host`, `--skip-oauth-route`, or `--json > poppy-report.json`, call `npx poppy-conformance` directly in a `run:` step.
 
-## Shared configuration cases
+## TypeScript API
 
-Download [config-vectors.json](vectors/config-vectors.json) or use `import suite from "poppy-conformance/vectors/config-vectors.json" with { type: "json" }`. Each vector is a full publisher **input**, not an HTTP response. Adapt names to your implementation, preserve omitted fields and compare acceptance, not error wording:
+```sh
+npm install -D poppy-conformance
+```
 
 ```ts
-for (const { id, config, valid } of suite.vectors) {
-  if (acceptsConfig(config) !== valid) throw new Error(id);
+import { runPoppyConformance, type PoppyOptions, type Report } from "poppy-conformance";
+
+const options: PoppyOptions = {
+  url: "http://127.0.0.1:3000",
+  host: "example.com",
+  // allowHosts, oauth, issuer, skipOAuthRoute, timeoutMs, runOfficialValidator, validatorPath
+};
+
+const report: Report = await runPoppyConformance(options);
+if (!report.ok) {
+  const failures = report.checks.filter((c) => !c.ok);
+  throw new Error(failures.map((c) => `${c.name}: ${c.error}`).join("\n"));
 }
 ```
 
-Use your validator for `acceptsConfig`. Format version 1 defaults to protocol version 1.0 and guest web access. Disabled web needs a nonempty API list. Config supports OpenAPI and MCP; wire documents can have additional API types. Config `oauth` maps to `auth` and protected resource metadata.
+Invalid `PoppyOptions` throw synchronously before any sockets open. Once probes begin, HTTP mismatches, connection errors (`ECONNREFUSED`, TLS failures), and timeouts return a `Report` with `ok: false` rather than throwing; the run stops early if the first connection fails or any request hits `timeoutMs`.
 
-## Optional official checks
+## Shared config vectors (for library authors)
 
-Set `POPPY_VALIDATOR` to the entry point in a **trusted checkout** of the [upstream validator](https://github.com/personal-agent-protocol/personal-agent-protocol/tree/1eef4ecc98c8f6e3b7199e644a1dc8e9a95c293e/kit/company/validate):
+If you are implementing a Poppy integration library, [`vectors/config-vectors.json`](vectors/config-vectors.json) (also exported as `poppy-conformance/vectors/config-vectors.json`) contains shared test cases for validating publisher config:
+
+```json
+{
+  "id": "api-only",
+  "valid": true,
+  "config": {
+    "organization": { "name": "Example", "domain": "example.test" },
+    "web": { "disabled": true },
+    "apis": [
+      { "type": "openapi", "url": "https://example.test/openapi.json", "description": "Catalog" },
+      { "type": "mcp", "url": "https://api.example.test/mcp", "description": "Search" }
+    ]
+  }
+}
+```
+
+Each vector tests user-supplied library options rather than HTTP responses. Translate field names to match your library's API without pre-filling missing optional keys in your test adapter, and check that your validator agrees with `valid`:
+
+```ts
+import suite from "poppy-conformance/vectors/config-vectors.json" with { type: "json" };
+
+for (const { id, config, valid } of suite.vectors) {
+  if (acceptsConfig(config) !== valid) throw new Error(`Vector mismatch: ${id}`);
+}
+```
+
+## Running the upstream Poppy validator
+
+To cross-check an HTTPS server against a local checkout of the [official Poppy validator](https://github.com/personal-agent-protocol/personal-agent-protocol/tree/1eef4ecc98c8f6e3b7199e644a1dc8e9a95c293e/kit/company/validate), install dependencies in that repository first and point `POPPY_VALIDATOR` at its entry point:
 
 ```sh
 POPPY_VALIDATOR=../personal-agent-protocol/kit/company/validate/index.ts \
-  npx poppy-conformance --url https://example.com --run-official-validator --json
+  npx poppy-conformance --url https://example.com --run-official-validator
 ```
 
-This executes local code with `check --only discovery. --only metadata. --json` against a single matching HTTPS origin. It can contact linked documents and issuers. Set `POPPY_VALIDATOR_ALLOW_PRIVATE=1` only for isolated loopback fixtures. Warnings, inconclusive checks, failures and missing successful HTTPS discovery fail this strict profile. Skipped checks are reported. Diagnostics can include upstream stderr. This does not test sessions or complete sign-in.
+The upstream validator fetches live HTTPS URLs directly, so `--url` must use `https://` and match `--host` (`--allow-host` and `--skip-oauth-route` are not supported here). For a local loopback HTTPS server, set `POPPY_VALIDATOR_ALLOW_PRIVATE=1` and test against `https://127.0.0.1:<port>` with `127.0.0.1:<port>` allowed on your server (or map your test domain to `127.0.0.1` in `/etc/hosts`). Upstream errors, warnings, and inconclusive results all fail the run.
 
-## Development
+## Contributing
 
-Use Node 22.18+ and OpenSSL. Run `npm ci && npm run typecheck && npm test` with the public repository's package lock, or `npm install` to generate it on initial setup. Commit the lock before enabling CI. Release tags must match the package version. Prereleases publish to `next`; stable versions publish to `latest`. Only the publish job uses the protected `npm` environment and npm trusted publishing.
+Requires Node.js 22.18+ and OpenSSL (used by the HTTPS test fixtures):
 
-[MIT license](LICENSE)
+```sh
+npm ci
+npm run typecheck
+npm test
+npm run build
+```
+
+After building, `node dist/cli.js` runs the local CLI.
+
+## License
+
+[MIT](LICENSE)
