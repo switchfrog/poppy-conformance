@@ -20,7 +20,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: test "$GITHUB_REF_NAME" = "v$(node scripts/version.ts)"
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
       - run: npm pack --ignore-scripts

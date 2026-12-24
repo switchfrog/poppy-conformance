@@ -1,0 +1,6 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "poppy-conformance",
+  "description": "Test Personal Agent Protocol (Poppy 1.0) discovery at /.well-known/poppy.json and RFC 9728 OAuth metadata on any HTTP server.",
+  "excludeFolders": [".github", "dist", "scripts", "tests"]
+}

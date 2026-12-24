@@ -1,5 +1,5 @@
 name: Poppy discovery conformance
-description: Test the two well-known endpoints on a running server using Node 22.18+ and npm.
+description: Test Personal Agent Protocol discovery and RFC 9728 OAuth metadata on a running server using Node 22.18+ and npm.
 inputs:
   url:
     description: Origin to connect to
@@ -25,4 +25,4 @@ runs:
         if [[ -n "$ALLOWED_HOST" ]]; then args+=(--host "$ALLOWED_HOST"); fi
         if [[ -n "$ISSUER" ]]; then args+=(--issuer "$ISSUER"); fi
         version=$(node "$GITHUB_ACTION_PATH/scripts/version.ts")
-        npx --yes "poppy-conformance@$version" "${args[@]}"
+        npx --yes --ignore-scripts "poppy-conformance@$version" "${args[@]}"

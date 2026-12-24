@@ -23,10 +23,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm test
-      - run: npm pack
+      - run: npm pack --ignore-scripts
       - name: Smoke test the installed CLI
         run: |
           cd "$RUNNER_TEMP"

@@ -1,7 +1,7 @@
 {
   "name": "poppy-conformance",
   "version": "0.1.0",
-  "description": "Test Personal Agent Protocol discovery and OAuth metadata against any HTTP server",
+  "description": "Test Personal Agent Protocol (Poppy 1.0) discovery at /.well-known/poppy.json and RFC 9728 OAuth metadata on any HTTP server.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/switchfrog/poppy-conformance.git"
@@ -36,7 +36,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.18.0",
+    "@types/node": "26.6.12",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   },
@@ -49,7 +49,12 @@
     "poppy",
     "personal-agent-protocol",
     "conformance",
-    "oauth"
+    "oauth",
+    "poppy.json",
+    "agent-discovery",
+    "well-known",
+    "rfc9728",
+    "oauth-protected-resource"
   ],
   "publishConfig": {
     "access": "public"

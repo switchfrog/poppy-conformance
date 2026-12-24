@@ -58,7 +58,7 @@ Pass `--skip-oauth-route` if a separate service owns `/.well-known/oauth-protect
 
 ### Host isolation and forwarding headers (`404` / `400`)
 
-Requests carrying an unlisted `Host` header such as `www.`, `staging.`, `*.vercel.app`, `*.pages.dev`, `localhost`, or an unlisted port must return a JSON `404` with `Cache-Control: no-store`. If your stack emits vendor CDN cache headers like `CDN-Cache-Control`, `Surrogate-Control`, or `Vercel-CDN-Cache-Control`, they must also include `no-store` on `404` responses.
+Requests carrying an unlisted `Host` header such as `www.`, `staging.`, `*.vercel.app`, `*.pages.dev`, `localhost`, or an unlisted port must return a JSON `404` with `Cache-Control: no-store`. If your stack emits vendor CDN cache headers (`CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Netlify-CDN-Cache-Control`, `Vercel-CDN-Cache-Control`, or `Surrogate-Control`), they must also include `no-store` on `404` responses.
 
 Forwarding headers (`X-Forwarded-Host` and `Forwarded`) must not override `Host`. Sending `Host: unlisted.example` with `X-Forwarded-Host: example.com` must return `404`, and sending `Host: example.com` with `X-Forwarded-Host: unlisted.example` must return `200` for `example.com`.
 
@@ -78,7 +78,7 @@ poppy-conformance --url <http(s)://origin> [options]
 | `--issuer <url>` | Expected `https://` OAuth issuer URL without query or fragment. |
 | `--oauth <mode>` | `none`, `configured`, or `disabled`. Inferred from `--issuer` when omitted. |
 | `--skip-oauth-route` | Only test `/.well-known/poppy.json`. |
-| `--timeout-ms <ms>` | Per-request timeout in milliseconds (default `5000`). |
+| `--timeout-ms <ms>` | Per-request timeout in milliseconds (`1`–`120000`, default `5000`). |
 | `--json` | Print a JSON report to stdout (see schema below). |
 | `--run-official-validator` | Also run a local checkout of the upstream Poppy validator (requires `POPPY_VALIDATOR`). |
 | `-v`, `--version` | Print version and exit. |
@@ -142,7 +142,7 @@ Invalid `PoppyOptions` throw synchronously before any sockets open. Once probes 
 
 ## Shared config vectors (for library authors)
 
-If you are implementing a Poppy integration library, [`vectors/config-vectors.json`](vectors/config-vectors.json) (also exported as `poppy-conformance/vectors/config-vectors.json`) contains shared test cases for validating publisher config:
+If you are implementing a Poppy integration library, [`vectors/config-vectors.json`](vectors/config-vectors.json) (also exported as `poppy-conformance/vectors/config-vectors.json`) contains 50 shared test cases for validating publisher config. For JavaScript and TypeScript frameworks on Web `fetch` or Node.js 22.18+, `poppy-core` already implements these checks and prebuilds the HTTP responses.
 
 ```json
 {
@@ -162,10 +162,15 @@ If you are implementing a Poppy integration library, [`vectors/config-vectors.js
 Each vector tests user-supplied library options rather than HTTP responses. Translate field names to match your library's API without pre-filling missing optional keys in your test adapter, and check that your validator agrees with `valid`:
 
 ```ts
+import assert from "node:assert/strict";
 import suite from "poppy-conformance/vectors/config-vectors.json" with { type: "json" };
 
+// Replace with your library's startup config validator.
+import { parseOptions as validateConfig } from "poppy-core";
+
 for (const { id, config, valid } of suite.vectors) {
-  if (acceptsConfig(config) !== valid) throw new Error(`Vector mismatch: ${id}`);
+  if (valid) assert.doesNotThrow(() => validateConfig(config), id);
+  else assert.throws(() => validateConfig(config), TypeError, id);
 }
 ```
 
